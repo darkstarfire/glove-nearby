@@ -3,6 +3,7 @@
 //!
 //! For now only the engine and its measure; the screen itself comes next.
 
+mod desk;
 mod measure;
 
 use std::process::ExitCode;
@@ -13,6 +14,13 @@ fn main() -> ExitCode {
             println!("glove-nearby-screen {}: the video card of this computer", env!("CARGO_PKG_VERSION"));
             if measure::run() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
+        Some("--check") => match check() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("glove-nearby-screen: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("--version") => {
             println!("glove-nearby-screen {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -22,6 +30,42 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `--check W H SCALE SECONDS FILE`, for the tests: the desk goes through the video and back, and
+/// the last picture (only the light) is written to FILE.
+fn check() -> Result<(), String> {
+    use glove_nearby::video::{Codec, Decoder, Encoder};
+    use std::time::{Duration, Instant};
+    let a: Vec<String> = std::env::args().skip(2).collect();
+    let [w, h, scale, secs, file] = &a[..] else { return Err("W H SCALE SECONDS FILE".into()) };
+    let n = |s: &String| s.parse::<f64>().map_err(|e| e.to_string());
+    let (w, h, scale, secs) = (n(w)? as usize, n(h)? as usize, n(scale)?, n(secs)?);
+    let mut d = desk::Desk::open(w, h, scale).map_err(|e| e.to_string())?;
+    let mut e = Encoder::open(&[Codec::Hevc, Codec::H264], d.size, 60, 30_000_000)?;
+    let mut back = Decoder::open(e.codec, d.size)?;
+    let (start, mut frames, mut bytes, mut busy) = (Instant::now(), 0u32, 0, Duration::ZERO);
+    let mut last = Vec::new();
+    while start.elapsed().as_secs_f64() < secs {
+        let r: Result<(), String> = d
+            .next(|p| {
+                let t = Instant::now();
+                let Some(data) = e.frame(p, frames == 0)? else { return Ok(()) };
+                busy += t.elapsed();
+                bytes += data.len();
+                if let Some(s) = back.frame(data)? {
+                    last.clear();
+                    (0..s.size.1).for_each(|y| last.extend_from_slice(&s.y[y * s.lines.0..][..s.size.0]));
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        r?;
+        frames += 1;
+    }
+    let took = start.elapsed().as_secs_f64();
+    println!("{} {w}x{h}: {frames} pictures in {took:.1} s ({:.0} a second), {:.1} ms to compress each, {:.1} Mbit/s", e.name, f64::from(frames) / took, busy.as_secs_f64() * 1000.0 / f64::from(frames.max(1)), bytes as f64 * 8.0 / took / 1e6);
+    std::fs::write(file, [format!("P5 {w} {h} 255\n").as_bytes(), &last].concat()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -48,7 +48,7 @@ static int enc_open(Enc *e, const char *name, const char *node, int w, int h, in
     c->gop_size = INT32_MAX / 2;                           // a whole picture only when asked for
     c->max_b_frames = 0;
     c->color_range = AVCOL_RANGE_MPEG;
-    c->colorspace = AVCOL_SPC_BT709;
+    c->colorspace = AVCOL_SPC_SMPTE170M; // BT.601, as the pictures of Glove (nv12.rs)
     c->color_primaries = AVCOL_PRI_BT709;
     c->color_trc = AVCOL_TRC_BT709;
     if (va) {
