@@ -14,6 +14,9 @@ its own.
   bench.
 - **What was copied, and files** (`src/files.rs`): what is copied goes along with the arrow, and files come
   only when they are pasted; files can also be sent, after a yes on the other side. `tools/files_lab.py`.
+- **The desk of another computer on this monitor** (being made): `glove-nearby-screen`, a program apart, with the
+  video in `src/video.rs` and `src/video.c` (libavcodec: `libavcodec-dev` and `libavutil-dev` to build).
+  `glove-nearby-screen --measure` says what the video card can do.
 - **After that:** QUIC (TLS 1.3), and only the key that was kept is accepted.
 
 The local socket and what it speaks: `src/service.rs`.

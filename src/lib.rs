@@ -12,6 +12,7 @@ pub mod net;
 pub mod pair;
 pub mod service;
 pub mod store;
+pub mod video;
 
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()

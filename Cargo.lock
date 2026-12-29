@@ -241,6 +241,7 @@ dependencies = [
 name = "glove-nearby"
 version = "0.3.0"
 dependencies = [
+ "cc",
  "libc",
  "mdns-sd",
  "quinn",

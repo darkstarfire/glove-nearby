@@ -8,6 +8,7 @@ case $(uname -m) in x86_64) a=amd64 ;; aarch64) a=arm64 ;; *) a=$(uname -m) ;; e
 cargo build --release --locked
 tmp=$(mktemp -d)
 install -Dm755 target/release/glove-nearby "$tmp/usr/bin/glove-nearby"
+install -Dm755 target/release/glove-nearby-screen "$tmp/usr/bin/glove-nearby-screen"
 install -Dm644 packaging/glove-nearby.desktop "$tmp/etc/xdg/autostart/glove-nearby.desktop"
 install -Dm644 packaging/ufw "$tmp/etc/ufw/applications.d/glove-nearby"
 install -Dm644 LICENSE "$tmp/usr/share/doc/glove-nearby/copyright"
@@ -19,7 +20,8 @@ Version: $version
 Architecture: $a
 Maintainer: Fabio Carneiro <fabio@Aspire5>
 Installed-Size: $(du -sk "$tmp" | cut -f1)
-Depends: libc6
+Depends: libc6, libavcodec61, libavutil59
+Recommends: mesa-va-drivers
 Section: net
 Priority: optional
 Homepage: https://github.com/fabioaacarneiro/glove-nearby

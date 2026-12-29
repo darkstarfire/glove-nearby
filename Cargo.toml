@@ -7,6 +7,14 @@ license = "GPL-3.0-or-later"
 description = "The computers with Glove near this one: finding them on the local network and pairing"
 repository = "https://github.com/fabioaacarneiro/glove-nearby"
 
+[[bin]]
+name = "glove-nearby"
+path = "src/main.rs"
+
+[[bin]]
+name = "glove-nearby-screen"
+path = "src/bin/glove-nearby-screen/main.rs"
+
 [dependencies]
 # Finding the others (mDNS and DNS-SD), without Avahi.
 mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
@@ -20,6 +28,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = "0.6"
 libc = "0.2"
+
+[build-dependencies]
+# video.c, of glove-nearby-screen.
+cc = "1"
 
 [profile.release]
 opt-level = 3
