@@ -33,6 +33,9 @@ pub struct Peer {
     /// Its desk comes to this monitor while the arrow of this computer is there, if it allows.
     #[serde(default = "yes")]
     pub view: bool,
+    /// That desk in fewer pixels than a 4K monitor has: more pictures a second, less sharp.
+    #[serde(default)]
+    pub fluid: bool,
 }
 
 pub fn yes() -> bool {
@@ -151,7 +154,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut s = Store::open(d.clone()).unwrap();
         assert_eq!(s.saved.visibility, Visibility::Paired);
-        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true };
+        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true, fluid: false };
         s.add(p.clone()).unwrap();
         s.add(Peer { name: "Sala".into(), ..p.clone() }).unwrap();
         let k = crate::key::Key::load(&d).unwrap();

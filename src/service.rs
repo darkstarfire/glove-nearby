@@ -102,6 +102,7 @@ struct Device {
     linked: bool,
     show: bool,
     view: bool,
+    fluid: bool,
 }
 
 #[derive(Serialize)]
@@ -140,6 +141,8 @@ enum Order {
     Locked { value: bool },
     Show { id: String, value: bool },
     View { id: String, value: bool },
+    /// That desk in fewer pixels: more pictures a second.
+    Fluid { id: String, value: bool },
     Clipboard { value: bool },
     Send { id: String, paths: Vec<PathBuf> },
     Accept { turn: u64, yes: bool },
@@ -171,13 +174,13 @@ impl State {
 
     fn devices(&self, me: &Print) -> Vec<Device> {
         let found: Vec<Who> = self.seen.values().filter_map(|s| self.who(me, s)).collect();
-        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id), show: p.show, view: p.view }).collect();
+        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id), show: p.show, view: p.view, fluid: p.fluid }).collect();
         for w in &found {
             let Who::Other { key, name } = w else { continue };
             let id = hex(key);
             if !out.iter().any(|d| d.id == id) {
                 let changed = out.iter().any(|d| d.paired && !d.near && d.name == *name);
-                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false, show: false, view: true });
+                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false, show: false, view: true, fluid: false });
             }
         }
         out
@@ -273,7 +276,7 @@ impl Service {
         if s.pairing.as_ref().is_none_or(|p| p.turn != turn) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0, show: false, view: true })
+        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0, show: false, view: true, fluid: false })
     }
 
     fn end(&self, turn: u64, r: Result<(), End>) {
@@ -461,6 +464,7 @@ impl Service {
             }
             Order::Show { id, value } => self.set_peer(&id, |p| p.show = value),
             Order::View { id, value } => self.set_peer(&id, |p| p.view = value),
+            Order::Fluid { id, value } => self.set_peer(&id, |p| p.fluid = value),
             Order::Send { id, paths } => self.send_files(id, paths),
             Order::Accept { turn, yes } => self.accept(turn, yes),
             Order::Stop { turn } => self.stop(turn),

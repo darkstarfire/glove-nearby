@@ -87,13 +87,13 @@ mod tests {
     fn everyone_sees_the_name_and_only_the_paired_know_a_hidden_one() {
         let (a, b) = ([1u8; 32], [2u8; 32]);
         let secret = hex(&[5; 32]);
-        let of = |p: &Print, n: &str| Peer { id: hex(p), name: n.into(), secret: secret.clone(), side: None, stamp: 0, show: false, view: true };
+        let of = |p: &Print, n: &str| Peer { id: hex(p), name: n.into(), secret: secret.clone(), side: None, stamp: 0, show: false, view: true, fluid: false };
         let r = record(&a, "Sala", true, &[]);
         assert_eq!(who(&b, &[], read(&r)), Some(Who::Other { key: [1; 8], name: "Sala".into() }));
         assert_eq!(who(&a, &[], read(&r)), None);
         assert_eq!(who(&b, &[of(&a, "x")], read(&r)), Some(Who::Paired(hex(&a))));
         // Hidden, with 40 paired: the name and the key do not show, and each record is another.
-        let mut many: Vec<Peer> = (10..49u8).map(|i| Peer { id: hex(&[i; 32]), name: String::new(), secret: hex(&[i; 32]), side: None, stamp: 0, show: false, view: true }).collect();
+        let mut many: Vec<Peer> = (10..49u8).map(|i| Peer { id: hex(&[i; 32]), name: String::new(), secret: hex(&[i; 32]), side: None, stamp: 0, show: false, view: true, fluid: false }).collect();
         many.push(of(&b, "y"));
         let r = record(&a, "Sala", false, &many);
         assert!(r.iter().all(|(k, v)| k.len() + v.len() < 255 && !v.contains("Sala") && !v.contains(&hex(&a[..8]))));

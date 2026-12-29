@@ -484,6 +484,11 @@ impl Service {
                     s.input.desk(json!({"do": "home", "at": at, "why": why}));
                 }
             }
+            Msg::Arrow { turn, what } => {
+                if what["do"] == "arrow" && s.input.is_away(who, turn) {
+                    s.input.desk(what);
+                }
+            }
             Msg::Beat { turn, walk } => {
                 match &mut s.input.control {
                     Control::Away { peer, turn: t, heard, .. } | Control::Guest { peer, turn: t, heard, .. } if peer == who && *t == turn => *heard = Instant::now(),
@@ -564,6 +569,12 @@ impl Service {
                     let (peer, m) = (peer.clone(), Msg::Act { turn: *turn, walk: *walk, what: v });
                     s.input.link(&peer, m);
                     *unsent = false;
+                }
+            }
+            "arrow" => {
+                if let Control::Guest { peer, turn, .. } = &s.input.control {
+                    let (peer, turn) = (peer.clone(), *turn);
+                    s.input.link(&peer, Msg::Arrow { turn, what: v });
                 }
             }
             // The compositor already has the arrow back.

@@ -233,9 +233,19 @@ pub enum Msg {
     Total { files: u64, bytes: u64 },
     /// Asks for the desk of the other side, for a monitor like this one, while the arrow of
     /// `turn` is there (screen.rs). `Refused`: the person there does not allow it.
-    Screen { turn: u32, w: u32, h: u32, scale: f64 },
+    /// `arrow`: who asks draws the arrow by itself, and takes `Arrow`.
+    Screen {
+        turn: u32,
+        w: u32,
+        h: u32,
+        scale: f64,
+        #[serde(default)]
+        arrow: bool,
+    },
     /// It comes after this.
     Shown,
+    /// How and where the arrow of `turn` is, as the compositor there says it. Only to who asked.
+    Arrow { turn: u32, what: serde_json::Value },
     /// Its bytes come after it.
     Entry(Entry),
     Done,

@@ -23,6 +23,13 @@ fn sane((w, h, scale): (u32, u32, f64)) -> bool {
     (640..=4096).contains(&w) && (480..=4096).contains(&h) && w % 4 == 0 && h % 2 == 0 && (0.5..=4.0).contains(&scale)
 }
 
+/// The monitor asked for when the person prefers more pictures to sharper ones: two thirds of a 4K
+/// one, with the same room on the desk. The others stay as they are.
+fn fluid((w, h, scale): (u32, u32, f64)) -> (u32, u32, f64) {
+    let less = (w / 3 * 2, h / 3 * 2, scale * 2.0 / 3.0);
+    if w >= 3000 && w % 3 == 0 && h % 3 == 0 && sane(less) { less } else { (w, h, scale) }
+}
+
 /// The program beside this one.
 fn program(args: &[String]) -> std::io::Result<Child> {
     let exe = std::env::current_exe()?;
@@ -58,7 +65,7 @@ async fn join(mut child: Child, mut tx: SendStream, rx: RecvStream, may: impl Fn
 
 impl Service {
     /// The computer whose arrow is here asks to see this desk.
-    pub(crate) async fn show_screen(self: &Arc<Self>, who: &str, turn: u32, size: (u32, u32, f64), mut tx: SendStream, rx: RecvStream) {
+    pub(crate) async fn show_screen(self: &Arc<Self>, who: &str, turn: u32, size: (u32, u32, f64), arrow: bool, mut tx: SendStream, rx: RecvStream) {
         let allowed = || self.lock().store.saved.paired.iter().any(|p| p.id == who && p.show);
         if !allowed() || !sane(size) {
             let _ = net::send(&mut tx, &Msg::Refused { id: 0 }).await;
@@ -81,6 +88,10 @@ impl Service {
         if net::send(&mut tx, &Msg::Shown).await.is_err() {
             return;
         }
+        // The arrow is drawn there, without waiting for the video.
+        if arrow {
+            self.lock().input.desk(json!({"do": "drawn"}));
+        }
         let (w, h, scale) = size;
         match program(&["--send".into(), w.to_string(), h.to_string(), scale.to_string()]) {
             Ok(c) => join(c, tx, rx, may).await,
@@ -93,6 +104,8 @@ impl Service {
     pub(crate) fn view_screen(self: &Arc<Self>, peer: String, turn: u32, v: &Value) {
         let n = |k: &str| v[k].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
         let size = (n("w"), n("h"), v["scale"].as_f64().unwrap_or(0.0));
+        // One from before this shows only pictures with all the pixels, and draws no arrow.
+        let arrow = v["arrow"].as_bool().unwrap_or(false);
         let svc = self.clone();
         if !sane(size) {
             return;
@@ -103,9 +116,14 @@ impl Service {
                 s.input.is_away(&peer, turn) && s.store.saved.paired.iter().any(|p| p.id == peer && p.view)
             };
             while may() {
-                let Some(c) = svc.lock().input.conn(&peer) else { return };
+                let (c, less) = {
+                    let s = svc.lock();
+                    (s.input.conn(&peer), arrow && s.store.saved.paired.iter().any(|p| p.id == peer && p.fluid))
+                };
+                let Some(c) = c else { return };
+                let size = if less { fluid(size) } else { size };
                 let Ok((mut tx, mut rx)) = c.open_bi().await else { return };
-                if net::send(&mut tx, &Msg::Screen { turn, w: size.0, h: size.1, scale: size.2 }).await.is_err() {
+                if net::send(&mut tx, &Msg::Screen { turn, w: size.0, h: size.1, scale: size.2, arrow }).await.is_err() {
                     return;
                 }
                 match net::read_soon(&mut rx).await {
@@ -140,6 +158,10 @@ mod tests {
         assert!(sane((1920, 1080, 1.0)) && sane((3840, 2160, 2.0)));
         for s in [(1922, 1080, 1.0), (1920, 1081, 1.0), (0, 0, 1.0), (99_996, 1080, 1.0), (1920, 1080, 0.0), (1920, 1080, f64::NAN)] {
             assert!(!sane(s), "{s:?}");
+        }
+        assert_eq!(fluid((3840, 2160, 1.5)), (2560, 1440, 1.0));
+        for s in [(1920, 1080, 1.0), (2560, 1440, 1.0), (3440, 1440, 1.0)] {
+            assert_eq!(fluid(s), s);
         }
     }
 }
