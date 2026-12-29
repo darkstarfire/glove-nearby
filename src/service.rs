@@ -530,7 +530,7 @@ impl Service {
 
 /// Somebody asks to pair and no screen is open: it opens, with the code.
 fn open_window() {
-    let cmd = std::env::var("GLOVE_NEARBY_WINDOW").unwrap_or_else(|_| "glove-prefs nearby".into());
+    let cmd = std::env::var("GLOVE_NEARBY_WINDOW").unwrap_or_else(|_| "glove-prefs --nearby-pair".into());
     match std::process::Command::new("/bin/sh").args(["-c", &format!("exec {cmd}")]).stdin(std::process::Stdio::null()).spawn() {
         Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
         Err(e) => eprintln!("glove-nearby: {e}"),
