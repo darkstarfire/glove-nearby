@@ -91,23 +91,40 @@ Enc *gv_enc_open(const char *name, const char *node, int w, int h, int fps, int6
     return e;
 }
 
+static void fill(AVFrame *f, const uint8_t *y, const uint8_t *uv, int w, int h) {
+    for (int i = 0; i < h; i++) memcpy(f->data[0] + (ptrdiff_t)i * f->linesize[0], y + (ptrdiff_t)i * w, w);
+    for (int i = 0; i < h / 2; i++) memcpy(f->data[1] + (ptrdiff_t)i * f->linesize[1], uv + (ptrdiff_t)i * w, w);
+}
+
 // `y` and `uv`: NV12 with `w` bytes in each line. The data is good until the next call.
 // 1: there is data; 0: none for this one; below 0: failed.
 int gv_enc_frame(Enc *e, const uint8_t *y, const uint8_t *uv, int whole, const uint8_t **data, size_t *len) {
     AVCodecContext *c = e->c;
     int r;
     av_packet_unref(e->p);
-    if ((r = av_frame_make_writable(e->soft)) < 0) return r;
-    for (int i = 0; i < c->height; i++) memcpy(e->soft->data[0] + (ptrdiff_t)i * e->soft->linesize[0], y + (ptrdiff_t)i * c->width, c->width);
-    for (int i = 0; i < c->height / 2; i++) memcpy(e->soft->data[1] + (ptrdiff_t)i * e->soft->linesize[1], uv + (ptrdiff_t)i * c->width, c->width);
     AVFrame *f = e->soft, *hard = NULL;
     if (e->pool) {
-        if (!(hard = av_frame_alloc())) return AVERROR(ENOMEM);
-        if ((r = av_hwframe_get_buffer(e->pool, hard, 0)) < 0 || (r = av_hwframe_transfer_data(hard, e->soft, 0)) < 0) {
+        // Straight to the memory of the card; where it cannot be, by one copy more.
+        AVFrame *seen = av_frame_alloc();
+        r = seen && (hard = av_frame_alloc()) ? av_hwframe_get_buffer(e->pool, hard, 0) : AVERROR(ENOMEM);
+        if (r >= 0) {
+            seen->format = AV_PIX_FMT_NV12;
+            if (av_hwframe_map(seen, hard, AV_HWFRAME_MAP_WRITE | AV_HWFRAME_MAP_OVERWRITE) >= 0) {
+                fill(seen, y, uv, c->width, c->height);
+            } else if ((r = av_frame_make_writable(e->soft)) >= 0) {
+                fill(e->soft, y, uv, c->width, c->height);
+                r = av_hwframe_transfer_data(hard, e->soft, 0);
+            }
+        }
+        av_frame_free(&seen);
+        if (r < 0) {
             av_frame_free(&hard);
             return r;
         }
         f = hard;
+    } else {
+        if ((r = av_frame_make_writable(e->soft)) < 0) return r;
+        fill(e->soft, y, uv, c->width, c->height);
     }
     f->pts = e->n++;
     f->pict_type = whole ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;

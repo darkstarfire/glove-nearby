@@ -169,6 +169,9 @@ impl Input {
 
     /// Everything goes back to its own computer. `why`: said to the person whose arrow comes back.
     fn stop(&mut self, why: &str) {
+        if !matches!(self.control, Control::Own) {
+            eprintln!("glove-nearby: the arrow went back by itself: {why}");
+        }
         match std::mem::take(&mut self.control) {
             Control::Own => {}
             Control::Away { peer, turn, .. } => {

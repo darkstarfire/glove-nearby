@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "glove-nearby"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
  "libc",
