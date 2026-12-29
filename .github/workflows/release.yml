@@ -1,0 +1,57 @@
+# Each v* tag: builds in Debian trixie (the base of Glove OS), tests, makes the .deb, installs and
+# checks it, and publishes it on the release. Glove OS takes it from there (glove_nearby_version in
+# its glove-setup-tool.sh). Pushes to master and pull requests build and test only.
+name: Glove Nearby
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    name: Debian (.deb)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check the version against the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::Cargo.toml says $v, but the tag is $GITHUB_REF_NAME"; exit 1; }
+
+      - name: Build, test, package and check (debian:trixie)
+        run: docker run --rm -v "$PWD:/src" -w /src debian:trixie sh ci/debian.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glove-nearby-deb
+          path: packages/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish on the release
+    needs: [deb]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: glove-nearby-deb
+          path: packages
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/*.deb --repo "$GITHUB_REPOSITORY" --title "Glove Nearby ${GITHUB_REF_NAME#v}" --notes "Glove Nearby ${GITHUB_REF_NAME#v}. Debian/Ubuntu and Glove OS: the .deb below (Glove OS gets it from its own apt repository)." \
+            || gh release upload "$GITHUB_REF_NAME" packages/*.deb --repo "$GITHUB_REPOSITORY" --clobber

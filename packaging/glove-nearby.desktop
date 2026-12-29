@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nearby Devices
+Name[pt_BR]=Aparelhos por Perto
+Comment=Finds the paired computers on the local network
+Comment[pt_BR]=Acha os computadores pareados na rede local
+Exec=glove-nearby --session
+OnlyShowIn=Glove;
+NoDisplay=true

@@ -1,0 +1,4 @@
+[Glove Nearby]
+title=Nearby Devices of Glove
+description=Finding and pairing with the computers with Glove on the local network
+ports=53327/udp|5353/udp
