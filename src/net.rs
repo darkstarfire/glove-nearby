@@ -1,6 +1,7 @@
 //! The connection: QUIC (always TLS 1.3), where each side shows its certificate and the other
 //! decides by the key, never by the name or the address.
 
+use crate::files::{Entry, Piece};
 use crate::input::{Side, Walk};
 use crate::key::{Key, Print, print_of};
 use crate::pair::{self, Keys};
@@ -108,7 +109,7 @@ fn chain(k: &Key) -> (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) {
 
 fn transport() -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
-    t.max_concurrent_bidi_streams(4u8.into()).max_concurrent_uni_streams(0u8.into());
+    t.max_concurrent_bidi_streams(16u8.into()).max_concurrent_uni_streams(0u8.into());
     t.max_idle_timeout(Some(quinn::VarInt::from_u32(10_000).into())).keep_alive_interval(Some(Duration::from_secs(3)));
     Arc::new(t)
 }
@@ -222,9 +223,20 @@ pub enum Msg {
     /// The arrow goes back to who it belongs to.
     Home { turn: u32, at: Option<f64>, why: Option<String> },
     Beat { turn: u32, walk: Option<Walk> },
+    /// What was copied there (files.rs): the bytes come after it, or `files` can be fetched.
+    Clip { id: u64, data: Vec<Piece>, files: u64, names: Vec<String> },
+    /// The person there wants to send files.
+    Offer { id: u64, files: u64, bytes: u64, names: Vec<String> },
+    /// The answer is no, or who sends gave up.
+    Refused { id: u64 },
+    Fetch { id: u64 },
+    Total { files: u64, bytes: u64 },
+    /// Its bytes come after it.
+    Entry(Entry),
+    Done,
 }
 
-const MSG_MAX: usize = 16 * 1024;
+pub const MSG_MAX: usize = 16 * 1024;
 
 pub async fn send(s: &mut SendStream, m: &Msg) -> io::Result<()> {
     let b = serde_json::to_vec(m)?;

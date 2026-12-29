@@ -5,6 +5,7 @@
 //! (`service`). One thread, asleep while nothing comes.
 
 pub mod announce;
+pub mod files;
 pub mod input;
 pub mod key;
 pub mod net;

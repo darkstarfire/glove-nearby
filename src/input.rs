@@ -137,13 +137,21 @@ pub struct Input {
 }
 
 impl Input {
-    fn desk(&self, v: Value) {
+    pub fn has_desk(&self) -> bool {
+        self.desk.is_some()
+    }
+
+    pub fn conn(&self, peer: &str) -> Option<Connection> {
+        self.links.get(peer).map(|l| l.conn.clone())
+    }
+
+    pub fn desk(&self, v: Value) {
         if let Some(d) = &self.desk {
             let _ = d.send(v);
         }
     }
 
-    fn link(&self, peer: &str, m: Msg) {
+    pub fn link(&self, peer: &str, m: Msg) {
         if let Some(l) = self.links.get(peer) {
             let _ = l.out.send(m);
         }
@@ -289,7 +297,7 @@ impl Service {
                         s.input.drop_link(&id);
                     }
                 }
-                let todo: Vec<(String, Print)> = s.store.saved.paired.iter().filter(|p| !hidden && p.side.is_some() && !s.input.links.contains_key(&p.id)).filter_map(|p| Some((p.id.clone(), p.print()?))).collect();
+                let todo: Vec<(String, Print)> = s.store.saved.paired.iter().filter(|p| !hidden && (p.side.is_some() || s.files.needs(&p.id)) && !s.input.links.contains_key(&p.id)).filter_map(|p| Some((p.id.clone(), p.print()?))).collect();
                 let todo: Vec<_> = todo.into_iter().map(|(id, k)| (s.addrs(&me, &id), id, k)).filter(|t| !t.0.is_empty()).collect();
                 next.retain(|id, _| todo.iter().any(|t| t.1 == *id));
                 for (addrs, id, k) in todo {
@@ -372,9 +380,10 @@ impl Service {
                 }
             }
         });
+        let streams = tokio::spawn(self.clone().streams(c.clone(), who.clone()));
         loop {
-            // Neither has the other beside it any more.
-            let over = theirs.is_none() && send.is_empty() && matches!(self.lock().store.place_of(&who), Msg::Place { side: None, .. });
+            // Neither has the other beside it any more: it is only for files.
+            let loose = theirs.is_none() && matches!(self.lock().store.place_of(&who), Msg::Place { side: None, .. });
             tokio::select! {
                 biased;
                 m = send.recv() => match m {
@@ -401,10 +410,15 @@ impl Service {
                     },
                     Err(_) => break,
                 },
-                _ = tokio::time::sleep(Duration::from_secs(1)), if over => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)), if loose => {
+                    if !self.lock().files.needs(&who) && send.is_empty() {
+                        break;
+                    }
+                }
             }
         }
         reader.abort();
+        streams.abort();
         let _ = tx.finish();
         let _ = tokio::time::timeout(Duration::from_millis(500), tx.stopped()).await;
         c.close(0u8.into(), b"");
@@ -412,6 +426,7 @@ impl Service {
             let mut s = self.lock();
             if s.input.links.get(&who).is_some_and(|l| l.serial == serial) {
                 s.input.drop_link(&who);
+                s.files.unlinked(&who);
             }
         }
         self.tell();
@@ -419,6 +434,11 @@ impl Service {
 
     /// A message of the input from a linked computer.
     fn heard(self: &Arc<Self>, who: &str, m: Msg) {
+        match m {
+            Msg::Offer { id, files, bytes, names } => return self.offered(who, id, files, bytes, names),
+            Msg::Refused { id } => return self.turned_down(who, id),
+            _ => {}
+        }
         let mut s = self.lock();
         match m {
             Msg::Enter { turn, at } => {
@@ -495,6 +515,11 @@ impl Service {
 
     /// What the compositor tells the person did. `more`: another line is already here.
     fn did(self: &Arc<Self>, v: Value, more: bool, unsent: &mut bool) {
+        match v["do"].as_str() {
+            Some("clip") => return self.copied(&v),
+            Some("fetch") => return self.paste(&v),
+            _ => {}
+        }
         let mut s = self.lock();
         match v["do"].as_str().unwrap_or("") {
             "cross" => {

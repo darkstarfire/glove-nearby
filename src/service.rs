@@ -11,9 +11,12 @@
 //! `{"do":"pair","id":"…"}`, `{"do":"answer","yes":true}`, `{"do":"cancel"}`, `{"do":"forget","id":"…"}`,
 //! `{"do":"place","id":"…","side":"left|right|top|bottom"|null}` (where it is beside this one, for
 //! the keyboard and the mouse: input.rs) and `{"do":"locked","value":true}` (their input also at the
-//! lock screen here).
+//! lock screen here), `{"do":"clipboard","value":true}` (what is copied goes along with the arrow),
+//! `{"do":"send","id":"…","paths":["/…"]}`, and for the `transfers` (files.rs)
+//! `{"do":"accept","turn":1,"yes":true}` and `{"do":"stop","turn":1}`.
 
 use crate::announce::{self, Who};
+use crate::files::{self, Files};
 use crate::input::{Input, Side};
 use crate::key::{Key, Print};
 use crate::net::{self, End, Gate, Msg, Want};
@@ -62,6 +65,7 @@ struct Last {
 pub struct State {
     pub store: Store,
     pub input: Input,
+    pub files: Files,
     name: String,
     port: u16,
     /// Connections with the screen open, and all of them.
@@ -114,6 +118,8 @@ struct View<'a> {
     visibility: Visibility,
     port: u16,
     locked: bool,
+    clipboard: bool,
+    transfers: Vec<files::View>,
     devices: Vec<Device>,
     pairing: Option<PairingView<'a>>,
     last: Option<&'a Last>,
@@ -130,6 +136,10 @@ enum Order {
     Forget { id: String },
     Place { id: String, side: Option<Side> },
     Locked { value: bool },
+    Clipboard { value: bool },
+    Send { id: String, paths: Vec<PathBuf> },
+    Accept { turn: u64, yes: bool },
+    Stop { turn: u64 },
 }
 
 impl State {
@@ -224,6 +234,8 @@ impl Service {
             visibility: s.store.saved.visibility,
             port: s.port,
             locked: s.store.saved.locked,
+            clipboard: s.store.saved.clipboard,
+            transfers: s.files.view(),
             devices: s.devices(&self.key.print),
             pairing: s.pairing.as_ref().map(|p| PairingView { turn: p.turn, incoming: p.incoming, name: &p.name, code: p.code.as_deref(), answered: p.answered }),
             last: s.last.as_ref(),
@@ -351,6 +363,7 @@ impl Service {
                 let r = {
                     let mut s = self.lock();
                     s.input.drop_link(&hex(&who));
+                    s.files.forget(&hex(&who));
                     s.store.forget(&hex(&who))
                 };
                 if matches!(r, Ok(Some(_))) {
@@ -371,6 +384,7 @@ impl Service {
             let mut s = self.lock();
             let a = s.addrs(&me, id);
             s.input.drop_link(id);
+            s.files.forget(id);
             (a, s.store.forget(id))
         };
         let Ok(Some(p)) = gone else { return };
@@ -440,6 +454,20 @@ impl Service {
                 if let Err(e) = self.place(&id, side) {
                     eprintln!("glove-nearby: {e}");
                 }
+            }
+            Order::Send { id, paths } => self.send_files(id, paths),
+            Order::Accept { turn, yes } => self.accept(turn, yes),
+            Order::Stop { turn } => self.stop(turn),
+            Order::Clipboard { value } => {
+                {
+                    let mut s = self.lock();
+                    s.store.saved.clipboard = value;
+                    if let Err(e) = s.store.save() {
+                        eprintln!("glove-nearby: {e}");
+                        s.store.saved.clipboard = !value;
+                    }
+                }
+                self.tell();
             }
             Order::Locked { value } => {
                 {
@@ -569,7 +597,11 @@ impl Service {
 
 /// Somebody asks to pair and no screen is open: it opens, with the code.
 fn open_window() {
-    let cmd = std::env::var("GLOVE_NEARBY_WINDOW").unwrap_or_else(|_| "glove-prefs --nearby-pair".into());
+    let cmd = std::env::var("GLOVE_NEARBY_WINDOW").unwrap_or_else(|_| "glove-prefs".into());
+    open(&format!("{cmd} --nearby-pair"));
+}
+
+pub fn open(cmd: &str) {
     match std::process::Command::new("/bin/sh").args(["-c", &format!("exec {cmd}")]).stdin(std::process::Stdio::null()).spawn() {
         Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
         Err(e) => eprintln!("glove-nearby: {e}"),
@@ -601,10 +633,11 @@ async fn serve(session: bool, sock: PathBuf, store: Store, key: Key) -> io::Resu
     let gate = Arc::new(RwLock::new(Gate::default()));
     let server = net::server_config(&key, gate.clone())?;
     let port = endpoint.local_addr()?.port();
-    let state = State { store, input: Input::default(), name: host_name(), port, screens: 0, clients: 0, seen: BTreeMap::new(), pairing: None, turn: 0, last: None, declined: HashMap::new(), asked: VecDeque::new() };
+    let state = State { store, input: Input::default(), files: Files::default(), name: host_name(), port, screens: 0, clients: 0, seen: BTreeMap::new(), pairing: None, turn: 0, last: None, declined: HashMap::new(), asked: VecDeque::new() };
     if session && !state.needed() {
         return Ok(());
     }
+    files::clean();
     let _ = std::fs::remove_file(&sock);
     let door = UnixListener::bind(&sock)?;
     std::fs::set_permissions(&sock, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;

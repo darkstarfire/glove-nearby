@@ -38,13 +38,21 @@ impl Peer {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub visibility: Visibility,
     pub paired: Vec<Peer>,
     /// The keyboard of another computer also at the lock screen and in the password windows.
     pub locked: bool,
+    /// What is copied goes along with the arrow.
+    pub clipboard: bool,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Self { visibility: Visibility::default(), paired: Vec::new(), locked: false, clipboard: true }
+    }
 }
 
 pub struct Store {
@@ -150,7 +158,7 @@ mod tests {
         assert_eq!((s.saved.paired[1].side, s.saved.paired[1].stamp), (None, 1));
         s.forget("b").unwrap();
         // The file of the first version.
-        assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok());
+        assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok_and(|s| s.clipboard));
         assert!(s.forget(&p.id).unwrap().is_some() && s.saved.paired.is_empty());
         // A broken file is not "nothing paired".
         std::fs::write(d.join("devices.json"), "{").unwrap();

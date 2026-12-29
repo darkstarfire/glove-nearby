@@ -48,7 +48,8 @@ class Pc:
         self.p = None
     def sh(self, c): return subprocess.run(["nsenter", "-t", str(self.ns.pid), "-n", "sh", "-c", c], capture_output=True, text=True).stdout
     def up(self, *a):
-        env = os.environ | dict(XDG_RUNTIME_DIR=self.dir, WAYLAND_DISPLAY="lab", GLOVE_NEARBY_DIR=self.dir + "/data", GLOVE_NEARBY_NAME=self.name, GLOVE_NEARBY_WINDOW=f"touch {self.dir}/window")
+        env = os.environ | dict(XDG_RUNTIME_DIR=self.dir, WAYLAND_DISPLAY="lab", GLOVE_NEARBY_DIR=self.dir + "/data", GLOVE_NEARBY_NAME=self.name, GLOVE_NEARBY_WINDOW=f"touch {self.dir}/window #",
+            HOME=self.dir + "/home", XDG_CACHE_HOME=self.dir + "/home/.cache", XDG_CONFIG_HOME=self.dir + "/home/.config")
         self.p = subprocess.Popen(["nsenter", "-t", str(self.ns.pid), "-n", BIN, *a], env=env)
     def client(self):
         for _ in range(100):
@@ -71,3 +72,36 @@ sh("ip link set lo up; ip link add name sw type bridge mcast_snooping 0; ip addr
 wire, tap = [], socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)); tap.bind(("sw", 0))
 sh("ip link set sw promisc on")
 threading.Thread(target=lambda: [wire.append(tap.recv(65535)) for _ in iter(int, 1)], daemon=True).start()
+
+
+class Desk:
+    """The compositor: takes the connection, keeps the lines and when each came."""
+    def __init__(self, pc):
+        p = pc.dir + "/glove-input-lab"
+        self.l = socket.socket(socket.AF_UNIX); self.l.bind(p); self.l.listen(); self.got, self.cv, self.s = [], threading.Condition(), None
+        self.edges = {}
+        threading.Thread(target=self.hear, daemon=True).start()
+    def hear(self):
+        while True:
+            self.s, _ = self.l.accept()
+            for l in self.s.makefile():
+                t, m = time.monotonic(), json.loads(l)
+                with self.cv:
+                    if m["do"] == "edges": self.edges = m
+                    elif m["do"] != "beat": self.got.append((t, m))
+                    self.cv.notify_all()
+    def say(self, do, **k): self.s.sendall((json.dumps(dict(do=do, **k)) + "\n").encode())
+    def until(self, f, seconds=5):
+        with self.cv: return self.cv.wait_for(f, seconds)
+    def has(self, do, seconds=5, **k):
+        f = lambda: next((x for x in self.got if x[1]["do"] == do and all(x[1].get(a) == b for a, b in k.items())), None)
+        return self.until(f, seconds)
+    def clear(self): self.got = []
+
+
+
+def pair(a, b, na, nb):
+    """Two computers with their screens open, paired by the clients a and b."""
+    a.do(do="open"); b.do(do="open"); a.until(sees(nb)); b.until(sees(na))
+    a.do(do="pair", id=dev(a, nb)); a.until(coded); b.until(coded); a.do(do="answer", yes=True); b.do(do="answer", yes=True)
+    return a.until(sees(nb, paired=True)) is not None and b.until(sees(na, paired=True)) is not None

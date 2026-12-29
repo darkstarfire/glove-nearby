@@ -6,32 +6,6 @@ from pretend import *
 
 NET = "--netem" in sys.argv
 
-
-class Desk:
-    """The compositor: takes the connection, keeps the lines and when each came."""
-    def __init__(self, pc):
-        p = pc.dir + "/glove-input-lab"
-        self.l = socket.socket(socket.AF_UNIX); self.l.bind(p); self.l.listen(); self.got, self.cv, self.s = [], threading.Condition(), None
-        self.edges = {}
-        threading.Thread(target=self.hear, daemon=True).start()
-    def hear(self):
-        while True:
-            self.s, _ = self.l.accept()
-            for l in self.s.makefile():
-                t, m = time.monotonic(), json.loads(l)
-                with self.cv:
-                    if m["do"] == "edges": self.edges = m
-                    elif m["do"] != "beat": self.got.append((t, m))
-                    self.cv.notify_all()
-    def say(self, do, **k): self.s.sendall((json.dumps(dict(do=do, **k)) + "\n").encode())
-    def until(self, f, seconds=5):
-        with self.cv: return self.cv.wait_for(f, seconds)
-    def has(self, do, seconds=5, **k):
-        f = lambda: next((x for x in self.got if x[1]["do"] == do and all(x[1].get(a) == b for a, b in k.items())), None)
-        return self.until(f, seconds)
-    def clear(self): self.got = []
-
-
 try:
     A, B = Pc(1, "Mesa"), Pc(2, "Sala"); da, db = Desk(A), Desk(B)
     A.up(); B.up(); a, b = A.client(), B.client(); a.do(do="open"); b.do(do="open"); a.until(sees("Sala")); b.until(sees("Mesa"))

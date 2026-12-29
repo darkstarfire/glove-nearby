@@ -2,7 +2,7 @@
 
 Finds the other computers with [Glove](https://github.com/fabioaacarneiro/glove) on the local
 network and pairs with them. It is the engine of Preferences ▸ Nearby Devices; it has no screen of
-its own. Files and the clipboard come next.
+its own.
 
 - **Finding:** mDNS and DNS-SD (`_glove._udp`). By default only the paired computers know who is
   announcing; everyone does while the Nearby Devices screen is open.
@@ -12,6 +12,8 @@ its own. Files and the clipboard come next.
   a QUIC connection, and the compositor of each one gives and takes the input by a local socket. The
   motion goes in datagrams; one second of silence gives everything back. `tools/input_lab.py` is its
   bench.
+- **What was copied, and files** (`src/files.rs`): what is copied goes along with the arrow, and files come
+  only when they are pasted; files can also be sent, after a yes on the other side. `tools/files_lab.py`.
 - **After that:** QUIC (TLS 1.3), and only the key that was kept is accepted.
 
 The local socket and what it speaks: `src/service.rs`.
