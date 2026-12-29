@@ -1,6 +1,6 @@
 //! What is kept: who can find this computer and the paired ones.
 
-use crate::{hex, key::Print, unhex};
+use crate::{hex, input::Side, key::Print, net::Msg, unhex};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -22,6 +22,11 @@ pub struct Peer {
     pub name: String,
     /// Only the two know it: with it they find each other without telling the network who they are.
     pub secret: String,
+    /// Where it is beside this computer, and how many times that was changed, here or there.
+    #[serde(default)]
+    pub side: Option<Side>,
+    #[serde(default)]
+    pub stamp: u64,
 }
 
 impl Peer {
@@ -38,6 +43,8 @@ impl Peer {
 pub struct Saved {
     pub visibility: Visibility,
     pub paired: Vec<Peer>,
+    /// The keyboard of another computer also at the lock screen and in the password windows.
+    pub locked: bool,
 }
 
 pub struct Store {
@@ -90,6 +97,23 @@ impl Store {
         self.save()
     }
 
+    /// One computer in each side: who was where `id` is now leaves it. Who they are.
+    pub fn make_room(&mut self, id: &str) -> Vec<String> {
+        let side = self.saved.paired.iter().find(|p| p.id == id).and_then(|p| p.side);
+        let mut out = Vec::new();
+        for p in self.saved.paired.iter_mut().filter(|p| p.id != id && p.side.is_some() && p.side == side) {
+            (p.side, p.stamp) = (None, p.stamp.saturating_add(1));
+            out.push(p.id.clone());
+        }
+        out
+    }
+
+    /// What to tell that computer of its place.
+    pub fn place_of(&self, id: &str) -> Msg {
+        let p = self.saved.paired.iter().find(|p| p.id == id);
+        Msg::Place { side: p.and_then(|p| p.side), stamp: p.map_or(0, |p| p.stamp) }
+    }
+
     pub fn forget(&mut self, id: &str) -> io::Result<Option<Peer>> {
         let Some(i) = self.saved.paired.iter().position(|p| p.id == id) else { return Ok(None) };
         let p = self.saved.paired.remove(i);
@@ -109,7 +133,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut s = Store::open(d.clone()).unwrap();
         assert_eq!(s.saved.visibility, Visibility::Paired);
-        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]) };
+        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0 };
         s.add(p.clone()).unwrap();
         s.add(Peer { name: "Sala".into(), ..p.clone() }).unwrap();
         let k = crate::key::Key::load(&d).unwrap();
@@ -120,6 +144,13 @@ mod tests {
         for f in ["devices.json", "key.der"] {
             assert_eq!(std::fs::metadata(d.join(f)).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        s.add(Peer { id: "b".into(), side: Some(Side::Left), ..p.clone() }).unwrap();
+        s.saved.paired[0].side = Some(Side::Left);
+        assert_eq!(s.make_room(&p.id), ["b"]);
+        assert_eq!((s.saved.paired[1].side, s.saved.paired[1].stamp), (None, 1));
+        s.forget("b").unwrap();
+        // The file of the first version.
+        assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok());
         assert!(s.forget(&p.id).unwrap().is_some() && s.saved.paired.is_empty());
         // A broken file is not "nothing paired".
         std::fs::write(d.join("devices.json"), "{").unwrap();

@@ -8,9 +8,13 @@
 //!
 //! and takes: `{"do":"open"}` (the screen of the nearby computers is open: while this connection
 //! lives, everyone finds this one), `{"do":"visibility","value":"nobody|paired|everyone"}`,
-//! `{"do":"pair","id":"…"}`, `{"do":"answer","yes":true}`, `{"do":"cancel"}`, `{"do":"forget","id":"…"}`.
+//! `{"do":"pair","id":"…"}`, `{"do":"answer","yes":true}`, `{"do":"cancel"}`, `{"do":"forget","id":"…"}`,
+//! `{"do":"place","id":"…","side":"left|right|top|bottom"|null}` (where it is beside this one, for
+//! the keyboard and the mouse: input.rs) and `{"do":"locked","value":true}` (their input also at the
+//! lock screen here).
 
 use crate::announce::{self, Who};
+use crate::input::{Input, Side};
 use crate::key::{Key, Print};
 use crate::net::{self, End, Gate, Msg, Want};
 use crate::store::{self, Peer, Store, Visibility};
@@ -55,8 +59,9 @@ struct Last {
     end: Option<End>,
 }
 
-struct State {
-    store: Store,
+pub struct State {
+    pub store: Store,
+    pub input: Input,
     name: String,
     port: u16,
     /// Connections with the screen open, and all of them.
@@ -72,11 +77,11 @@ struct State {
 }
 
 pub struct Service {
-    key: Key,
+    pub key: Key,
     state: Mutex<State>,
-    changed: watch::Sender<u64>,
+    pub changed: watch::Sender<u64>,
     gate: Arc<RwLock<Gate>>,
-    endpoint: Endpoint,
+    pub endpoint: Endpoint,
     server: quinn::ServerConfig,
 }
 
@@ -88,6 +93,9 @@ struct Device {
     near: bool,
     /// It has the name of a paired one that is not here, and another key.
     changed: bool,
+    /// Where it is beside this one, and whether the input can go there now.
+    side: Option<Side>,
+    linked: bool,
 }
 
 #[derive(Serialize)]
@@ -105,6 +113,7 @@ struct View<'a> {
     name: &'a str,
     visibility: Visibility,
     port: u16,
+    locked: bool,
     devices: Vec<Device>,
     pairing: Option<PairingView<'a>>,
     last: Option<&'a Last>,
@@ -119,6 +128,8 @@ enum Order {
     Answer { yes: bool },
     Cancel,
     Forget { id: String },
+    Place { id: String, side: Option<Side> },
+    Locked { value: bool },
 }
 
 impl State {
@@ -146,20 +157,20 @@ impl State {
 
     fn devices(&self, me: &Print) -> Vec<Device> {
         let found: Vec<Who> = self.seen.values().filter_map(|s| self.who(me, s)).collect();
-        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: found.contains(&Who::Paired(p.id.clone())), changed: false }).collect();
+        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id) }).collect();
         for w in &found {
             let Who::Other { key, name } = w else { continue };
             let id = hex(key);
             if !out.iter().any(|d| d.id == id) {
                 let changed = out.iter().any(|d| d.paired && !d.near && d.name == *name);
-                out.push(Device { id, name: name.clone(), paired: false, near: true, changed });
+                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false });
             }
         }
         out
     }
 
     /// Where the one with this id is.
-    fn addrs(&self, me: &Print, id: &str) -> Vec<SocketAddr> {
+    pub fn addrs(&self, me: &Print, id: &str) -> Vec<SocketAddr> {
         let mut a: Vec<SocketAddr> = self
             .seen
             .values()
@@ -187,12 +198,12 @@ fn runtime() -> io::Result<PathBuf> {
 }
 
 impl Service {
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// After any change: who may come in, and the news to the screens and to the announcement.
-    fn tell(&self) {
+    pub fn tell(&self) {
         {
             let s = self.lock();
             let mut g = self.gate.write().unwrap_or_else(|e| e.into_inner());
@@ -212,6 +223,7 @@ impl Service {
             name: &s.name,
             visibility: s.store.saved.visibility,
             port: s.port,
+            locked: s.store.saved.locked,
             devices: s.devices(&self.key.print),
             pairing: s.pairing.as_ref().map(|p| PairingView { turn: p.turn, incoming: p.incoming, name: &p.name, code: p.code.as_deref(), answered: p.answered }),
             last: s.last.as_ref(),
@@ -245,7 +257,7 @@ impl Service {
         if s.pairing.as_ref().is_none_or(|p| p.turn != turn) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret) })
+        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0 })
     }
 
     fn end(&self, turn: u64, r: Result<(), End>) {
@@ -328,9 +340,19 @@ impl Service {
                 }
                 self.end(turn, r);
             }
+            // Only the paired ones: the door may be open to everyone now.
+            Ok(Msg::Link { side, stamp }) => {
+                if self.lock().store.find(&who).is_some() {
+                    self.link(c.clone(), tx, rx, hex(&who), false, Some((side, stamp))).await;
+                }
+            }
             // Only of its own pairing.
             Ok(Msg::Forget) => {
-                let r = self.lock().store.forget(&hex(&who));
+                let r = {
+                    let mut s = self.lock();
+                    s.input.drop_link(&hex(&who));
+                    s.store.forget(&hex(&who))
+                };
                 if matches!(r, Ok(Some(_))) {
                     self.tell();
                 }
@@ -348,6 +370,7 @@ impl Service {
         let (addrs, gone) = {
             let mut s = self.lock();
             let a = s.addrs(&me, id);
+            s.input.drop_link(id);
             (a, s.store.forget(id))
         };
         let Ok(Some(p)) = gone else { return };
@@ -413,6 +436,22 @@ impl Service {
                 self.end(turn, Err(End::Declined));
             }
             Order::Forget { id } => self.forget(&id),
+            Order::Place { id, side } => {
+                if let Err(e) = self.place(&id, side) {
+                    eprintln!("glove-nearby: {e}");
+                }
+            }
+            Order::Locked { value } => {
+                {
+                    let mut s = self.lock();
+                    s.store.saved.locked = value;
+                    if let Err(e) = s.store.save() {
+                        eprintln!("glove-nearby: {e}");
+                        s.store.saved.locked = !value;
+                    }
+                }
+                self.tell();
+            }
         }
     }
 
@@ -562,7 +601,7 @@ async fn serve(session: bool, sock: PathBuf, store: Store, key: Key) -> io::Resu
     let gate = Arc::new(RwLock::new(Gate::default()));
     let server = net::server_config(&key, gate.clone())?;
     let port = endpoint.local_addr()?.port();
-    let state = State { store, name: host_name(), port, screens: 0, clients: 0, seen: BTreeMap::new(), pairing: None, turn: 0, last: None, declined: HashMap::new(), asked: VecDeque::new() };
+    let state = State { store, input: Input::default(), name: host_name(), port, screens: 0, clients: 0, seen: BTreeMap::new(), pairing: None, turn: 0, last: None, declined: HashMap::new(), asked: VecDeque::new() };
     if session && !state.needed() {
         return Ok(());
     }
@@ -574,6 +613,8 @@ async fn serve(session: bool, sock: PathBuf, store: Store, key: Key) -> io::Resu
     let mdns = ServiceDaemon::new().map_err(io::Error::other)?;
     tokio::spawn(svc.clone().browser(mdns.browse(announce::SERVICE).map_err(io::Error::other)?));
     tokio::spawn(svc.clone().announcer(mdns.clone()));
+    tokio::spawn(svc.clone().linker());
+    tokio::spawn(svc.clone().desk());
     let s = svc.clone();
     tokio::spawn(async move {
         while let Some(i) = s.endpoint.accept().await {

@@ -1,6 +1,7 @@
 //! The connection: QUIC (always TLS 1.3), where each side shows its certificate and the other
 //! decides by the key, never by the name or the address.
 
+use crate::input::{Side, Walk};
 use crate::key::{Key, Print, print_of};
 use crate::pair::{self, Keys};
 use crate::random;
@@ -208,6 +209,19 @@ pub enum Msg {
     Busy,
     /// The person forgot this pairing.
     Forget,
+    /// The first of a link that stays (input.rs): where the other is beside who says it, and which
+    /// change of that this is.
+    Link { side: Option<Side>, stamp: u64 },
+    Place { side: Option<Side>, stamp: u64 },
+    /// The arrow crosses, at this part of the edge. `turn`: the number of the crossing.
+    Enter { turn: u32, at: f64 },
+    /// A key, a button or the wheel, as the compositor says it.
+    Act { turn: u32, walk: Walk, what: serde_json::Value },
+    /// Who crossed took the arrow back.
+    Leave { turn: u32 },
+    /// The arrow goes back to who it belongs to.
+    Home { turn: u32, at: Option<f64>, why: Option<String> },
+    Beat { turn: u32, walk: Option<Walk> },
 }
 
 const MSG_MAX: usize = 16 * 1024;
