@@ -542,6 +542,7 @@ impl Service {
                         }
                     }
                     Ok(Msg::Fetch { id }) => svc.fetched(&who, id, tx).await,
+                    Ok(Msg::Screen { turn, w, h, scale }) => svc.show_screen(&who, turn, (w, h, scale), tx, rx).await,
                     _ => {}
                 }
             });

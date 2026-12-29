@@ -11,6 +11,7 @@ pub mod key;
 pub mod net;
 pub mod pair;
 pub mod service;
+pub mod screen;
 pub mod store;
 pub mod video;
 

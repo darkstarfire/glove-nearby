@@ -145,6 +145,16 @@ impl Input {
         self.links.get(peer).map(|l| l.conn.clone())
     }
 
+    /// The arrow of this computer is on `peer`, since the crossing `turn`.
+    pub fn is_away(&self, who: &str, t: u32) -> bool {
+        matches!(&self.control, Control::Away { peer, turn, .. } if peer == who && *turn == t)
+    }
+
+    /// The arrow of `peer` is here, since the crossing `turn`.
+    pub fn is_guest(&self, who: &str, t: u32) -> bool {
+        matches!(&self.control, Control::Guest { peer, turn, .. } if peer == who && *turn == t)
+    }
+
     pub fn desk(&self, v: Value) {
         if let Some(d) = &self.desk {
             let _ = d.send(v);
@@ -442,7 +452,7 @@ impl Service {
         let mut s = self.lock();
         match m {
             Msg::Enter { turn, at } => {
-                let side = s.store.saved.paired.iter().find(|p| p.id == who).and_then(|p| p.side);
+                let (side, show) = s.store.saved.paired.iter().find(|p| p.id == who).map_or((None, false), |p| (p.side, p.show));
                 let busy = match &s.input.control {
                     Control::Own => false,
                     Control::Guest { peer, .. } => peer != who,
@@ -453,7 +463,7 @@ impl Service {
                     return;
                 };
                 s.input.control = Control::Guest { peer: who.into(), turn, walk: Walk::default(), got: 0, early: None, heard: Instant::now() };
-                s.input.desk(json!({"do": "enter", "side": side, "at": at}));
+                s.input.desk(json!({"do": "enter", "side": side, "at": at, "show": show}));
                 drop(s);
                 self.pulse(turn);
             }
@@ -536,6 +546,7 @@ impl Service {
                 *unsent = false;
                 drop(s);
                 self.pulse(turn);
+                self.view_screen(peer, turn, &v);
                 return;
             }
             "motion" => {

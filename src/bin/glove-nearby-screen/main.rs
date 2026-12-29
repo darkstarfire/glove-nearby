@@ -1,10 +1,11 @@
 //! The desk of another computer on this monitor: its video, apart from the service. What reads
 //! video that comes from the network has no key and no socket of the service.
 //!
-//! For now only the engine and its measure; the screen itself comes next.
+//! The service starts it, on both sides (src/screen.rs).
 
 mod desk;
 mod measure;
+mod talk;
 
 use std::process::ExitCode;
 
@@ -14,8 +15,10 @@ fn main() -> ExitCode {
             println!("glove-nearby-screen {}: the video card of this computer", env!("CARGO_PKG_VERSION"));
             if measure::run() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
-        Some("--check") => match check() {
+        Some(a @ ("--check" | "--send" | "--view")) => match if a == "--check" { check() } else { talk(a == "--send") } {
             Ok(()) => ExitCode::SUCCESS,
+            // The service went first.
+            Err(e) if e.starts_with("Broken pipe") => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("glove-nearby-screen: {e}");
                 ExitCode::FAILURE
@@ -29,6 +32,15 @@ fn main() -> ExitCode {
             eprintln!("usage: glove-nearby-screen --measure");
             ExitCode::from(2)
         }
+    }
+}
+
+fn talk(send: bool) -> Result<(), String> {
+    let n: Vec<f64> = std::env::args().skip(2).filter_map(|a| a.parse().ok()).collect();
+    match n[..] {
+        [w, h, scale] if send => talk::send(w as usize, h as usize, scale),
+        [w, h] if !send => talk::view(w as usize, h as usize),
+        _ => Err("--send W H SCALE, --view W H".into()),
     }
 }
 

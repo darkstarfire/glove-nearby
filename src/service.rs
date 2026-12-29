@@ -100,6 +100,8 @@ struct Device {
     /// Where it is beside this one, and whether the input can go there now.
     side: Option<Side>,
     linked: bool,
+    show: bool,
+    view: bool,
 }
 
 #[derive(Serialize)]
@@ -136,6 +138,8 @@ enum Order {
     Forget { id: String },
     Place { id: String, side: Option<Side> },
     Locked { value: bool },
+    Show { id: String, value: bool },
+    View { id: String, value: bool },
     Clipboard { value: bool },
     Send { id: String, paths: Vec<PathBuf> },
     Accept { turn: u64, yes: bool },
@@ -167,13 +171,13 @@ impl State {
 
     fn devices(&self, me: &Print) -> Vec<Device> {
         let found: Vec<Who> = self.seen.values().filter_map(|s| self.who(me, s)).collect();
-        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id) }).collect();
+        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id), show: p.show, view: p.view }).collect();
         for w in &found {
             let Who::Other { key, name } = w else { continue };
             let id = hex(key);
             if !out.iter().any(|d| d.id == id) {
                 let changed = out.iter().any(|d| d.paired && !d.near && d.name == *name);
-                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false });
+                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false, show: false, view: true });
             }
         }
         out
@@ -269,7 +273,7 @@ impl Service {
         if s.pairing.as_ref().is_none_or(|p| p.turn != turn) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0 })
+        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0, show: false, view: true })
     }
 
     fn end(&self, turn: u64, r: Result<(), End>) {
@@ -455,6 +459,8 @@ impl Service {
                     eprintln!("glove-nearby: {e}");
                 }
             }
+            Order::Show { id, value } => self.set_peer(&id, |p| p.show = value),
+            Order::View { id, value } => self.set_peer(&id, |p| p.view = value),
             Order::Send { id, paths } => self.send_files(id, paths),
             Order::Accept { turn, yes } => self.accept(turn, yes),
             Order::Stop { turn } => self.stop(turn),
@@ -481,6 +487,22 @@ impl Service {
                 self.tell();
             }
         }
+    }
+
+    fn set_peer(&self, id: &str, set: impl FnOnce(&mut Peer)) {
+        {
+            let mut s = self.lock();
+            let Some(p) = s.store.saved.paired.iter_mut().find(|p| p.id == id) else { return };
+            let old = p.clone();
+            set(p);
+            if let Err(e) = s.store.save() {
+                eprintln!("glove-nearby: {e}");
+                if let Some(p) = s.store.saved.paired.iter_mut().find(|p| p.id == id) {
+                    *p = old;
+                }
+            }
+        }
+        self.tell();
     }
 
     async fn client(self: Arc<Self>, c: UnixStream) {

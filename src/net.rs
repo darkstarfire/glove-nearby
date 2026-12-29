@@ -231,6 +231,11 @@ pub enum Msg {
     Refused { id: u64 },
     Fetch { id: u64 },
     Total { files: u64, bytes: u64 },
+    /// Asks for the desk of the other side, for a monitor like this one, while the arrow of
+    /// `turn` is there (screen.rs). `Refused`: the person there does not allow it.
+    Screen { turn: u32, w: u32, h: u32, scale: f64 },
+    /// It comes after this.
+    Shown,
     /// Its bytes come after it.
     Entry(Entry),
     Done,

@@ -27,6 +27,16 @@ pub struct Peer {
     pub side: Option<Side>,
     #[serde(default)]
     pub stamp: u64,
+    /// It may see the desk of this computer while its arrow is here.
+    #[serde(default)]
+    pub show: bool,
+    /// Its desk comes to this monitor while the arrow of this computer is there, if it allows.
+    #[serde(default = "yes")]
+    pub view: bool,
+}
+
+pub fn yes() -> bool {
+    true
 }
 
 impl Peer {
@@ -141,7 +151,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut s = Store::open(d.clone()).unwrap();
         assert_eq!(s.saved.visibility, Visibility::Paired);
-        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0 };
+        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true };
         s.add(p.clone()).unwrap();
         s.add(Peer { name: "Sala".into(), ..p.clone() }).unwrap();
         let k = crate::key::Key::load(&d).unwrap();

@@ -1,6 +1,8 @@
-//! The desk of this computer, as the compositor gives it to be sent (`DESK` in the
-//! screencast.rs of Glove): pictures in NV12, in shared memory, when something changes.
+//! The compositor of this computer (screencast.rs of Glove), with pictures in NV12, in shared
+//! memory: the desk to be sent (`DESK`), when something changes; and the wall where the one of
+//! the other computer is shown (`VIEW`).
 
+use glove_nearby::video::Picture;
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -20,9 +22,9 @@ fn invalid(what: &str) -> Error {
     Error::new(ErrorKind::InvalidData, what)
 }
 
-/// `FRAME <n>`.
-fn frame(line: &[u8]) -> Option<usize> {
-    std::str::from_utf8(line).ok()?.strip_prefix("FRAME\t")?.parse().ok()
+/// The number of `FRAME <n>` or `FREE <n>`.
+fn number(line: &[u8], what: &str) -> Option<usize> {
+    std::str::from_utf8(line).ok()?.strip_prefix(what)?.parse().ok()
 }
 
 /// `READY <width> <height> …`.
@@ -32,22 +34,76 @@ fn ready(line: &str) -> Option<(usize, usize)> {
     ((128..=8192).contains(&w) && (128..=8192).contains(&h) && w % 4 == 0 && h % 2 == 0).then_some((w, h))
 }
 
+/// Asks the compositor for pictures of this size. It closes if it may not be.
+fn ask(what: &str, (w, h): (usize, usize)) -> Result<(UnixStream, Vec<u8>, Vec<Shared>)> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| invalid("no XDG_RUNTIME_DIR"))?;
+    let name = std::env::var("WAYLAND_DISPLAY").map_err(|_| invalid("no WAYLAND_DISPLAY"))?;
+    let mut stream = UnixStream::connect(PathBuf::from(dir).join(format!("glove-screencast-{name}")))?;
+    stream.write_all(what.as_bytes())?;
+    let (text, fds) = receive(&stream)?;
+    let end = text.iter().position(|b| *b == b'\n').ok_or_else(|| invalid("not an answer"))?;
+    std::str::from_utf8(&text[..end]).ok().and_then(ready).filter(|s| *s == (w, h)).ok_or_else(|| invalid("a desk of another size"))?;
+    let pictures = fds.into_iter().map(|f| Shared::map(f, w * h * 3 / 2)).collect::<Result<Vec<_>>>()?;
+    if pictures.is_empty() {
+        return Err(invalid("no pictures"));
+    }
+    Ok((stream, text[end + 1..].to_vec(), pictures))
+}
+
+/// Where the desk of the other computer is shown.
+pub struct Wall {
+    stream: UnixStream,
+    buf: Vec<u8>,
+    pictures: Vec<Shared>,
+    free: Vec<usize>,
+}
+
+impl Wall {
+    pub fn open(w: usize, h: usize) -> Result<Self> {
+        let (stream, buf, pictures) = ask(&format!("VIEW\t{w}\t{h}\n"), (w, h))?;
+        let free = (0..pictures.len()).collect();
+        Ok(Self { stream, buf, pictures, free })
+    }
+
+    /// Waits for the compositor to be done with an older one, if it has them all.
+    pub fn show(&mut self, p: &Picture) -> Result<()> {
+        let n = loop {
+            if let Some(n) = self.free.pop() {
+                break n;
+            }
+            let mut b = [0; 512];
+            match self.stream.read(&mut b)? {
+                0 => return Err(ErrorKind::UnexpectedEof.into()),
+                n => self.buf.extend_from_slice(&b[..n]),
+            }
+            while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = self.buf.drain(..=end).collect();
+                let n = number(&line[..end], "FREE\t").filter(|n| *n < self.pictures.len() && !self.free.contains(n)).ok_or_else(|| invalid("not a picture"))?;
+                self.free.push(n);
+            }
+        };
+        let (w, h) = p.size;
+        let out = self.pictures[n].bytes_mut();
+        if out.len() != w * h * 3 / 2 {
+            return Err(invalid("a picture of another size"));
+        }
+        let (y, uv) = out.split_at_mut(w * h);
+        for (to, from) in y.chunks_exact_mut(w).zip(p.y.chunks(p.lines.0)) {
+            to.copy_from_slice(&from[..w]);
+        }
+        for (to, from) in uv.chunks_exact_mut(w).zip(p.uv.chunks(p.lines.1)) {
+            to.copy_from_slice(&from[..w]);
+        }
+        self.stream.write_all(format!("FRAME\t{n}\n").as_bytes())
+    }
+}
+
 impl Desk {
     /// Asks for the desk drawn for a monitor like this one. The compositor refuses (closes) if
     /// the other computer may not see it.
     pub fn open(w: usize, h: usize, scale: f64) -> Result<Self> {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| invalid("no XDG_RUNTIME_DIR"))?;
-        let name = std::env::var("WAYLAND_DISPLAY").map_err(|_| invalid("no WAYLAND_DISPLAY"))?;
-        let mut stream = UnixStream::connect(PathBuf::from(dir).join(format!("glove-screencast-{name}")))?;
-        stream.write_all(format!("DESK\t{w}\t{h}\t{scale}\n").as_bytes())?;
-        let (text, fds) = receive(&stream)?;
-        let end = text.iter().position(|b| *b == b'\n').ok_or_else(|| invalid("not an answer"))?;
-        let size = std::str::from_utf8(&text[..end]).ok().and_then(ready).filter(|s| *s == (w, h)).ok_or_else(|| invalid("a desk of another size"))?;
-        let pictures = fds.into_iter().map(|f| Shared::map(f, w * h * 3 / 2)).collect::<Result<Vec<_>>>()?;
-        if pictures.is_empty() {
-            return Err(invalid("no pictures"));
-        }
-        Ok(Self { stream, buf: text[end + 1..].to_vec(), pictures, size })
+        let (stream, buf, pictures) = ask(&format!("DESK\t{w}\t{h}\t{scale}\n"), (w, h))?;
+        Ok(Self { stream, buf, pictures, size: (w, h) })
     }
 
     /// Waits for the next picture and gives it to `use_it`; with more than one waiting, only the
@@ -57,7 +113,7 @@ impl Desk {
         while newest.is_none() {
             while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = self.buf.drain(..=end).collect();
-                let n = frame(&line[..end]).filter(|n| *n < self.pictures.len()).ok_or_else(|| invalid("not a picture"))?;
+                let n = number(&line[..end], "FRAME\t").filter(|n| *n < self.pictures.len()).ok_or_else(|| invalid("not a picture"))?;
                 if let Some(old) = newest.replace(n) {
                     self.free(old)?;
                 }
@@ -81,7 +137,7 @@ impl Desk {
     }
 }
 
-/// The memory of a picture, only to read.
+/// The memory of a picture.
 struct Shared {
     at: *mut libc::c_void,
     len: usize,
@@ -94,7 +150,7 @@ impl Shared {
             return Err(invalid("a picture too small"));
         }
         // Safety: the size was checked, and the compositor sealed it; checked below.
-        let at = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, file.as_raw_fd(), 0) };
+        let at = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, file.as_raw_fd(), 0) };
         if at == libc::MAP_FAILED {
             return Err(Error::last_os_error());
         }
@@ -105,6 +161,13 @@ impl Shared {
         // Safety: mapped by `map` with this size; the compositor does not write to a picture
         // between its FRAME and our FREE.
         unsafe { std::slice::from_raw_parts(self.at.cast(), self.len) }
+    }
+}
+
+impl Shared {
+    fn bytes_mut(&mut self) -> &mut [u8] {
+        // Safety: as in `bytes`; the compositor does not read it between its FREE and our FRAME.
+        unsafe { std::slice::from_raw_parts_mut(self.at.cast(), self.len) }
     }
 }
 
@@ -169,6 +232,6 @@ mod tests {
         for l in ["READY\t1922\t1080\t0", "READY\t99999\t1080", "READY\t0\t0", "READY\t1920", "FRAME\t1"] {
             assert_eq!(ready(l), None, "{l}");
         }
-        assert_eq!((frame(b"FRAME\t2"), frame(b"FRAME\t-1"), frame(b"x")), (Some(2), None, None));
+        assert_eq!((number(b"FRAME\t2", "FRAME\t"), number(b"FRAME\t-1", "FRAME\t"), number(b"x", "FREE\t")), (Some(2), None, None));
     }
 }
