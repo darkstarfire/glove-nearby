@@ -20,7 +20,7 @@ const LOOK: Duration = Duration::from_millis(100);
 
 /// A monitor that can be asked for: pixels as the video wants them, and a scale that exists.
 fn sane((w, h, scale): (u32, u32, f64)) -> bool {
-    (640..=8192).contains(&w) && (480..=8192).contains(&h) && w % 4 == 0 && h % 2 == 0 && (0.5..=4.0).contains(&scale)
+    (640..=4096).contains(&w) && (480..=4096).contains(&h) && w % 4 == 0 && h % 2 == 0 && (0.5..=4.0).contains(&scale)
 }
 
 /// The program beside this one.
