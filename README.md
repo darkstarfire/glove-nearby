@@ -2,12 +2,16 @@
 
 Finds the other computers with [Glove](https://github.com/fabioaacarneiro/glove) on the local
 network and pairs with them. It is the engine of Preferences ▸ Nearby Devices; it has no screen of
-its own. Sharing the keyboard and the mouse, files and the clipboard come next.
+its own. Files and the clipboard come next.
 
 - **Finding:** mDNS and DNS-SD (`_glove._udp`). By default only the paired computers know who is
   announcing; everyone does while the Nearby Devices screen is open.
 - **Pairing:** the same 6 digits on the two screens, confirmed on both. Each side commits to a random
   number before seeing the other's, so somebody in the middle cannot make the digits match.
+- **One keyboard and mouse** (`src/input.rs`): two paired computers with a place beside each other keep
+  a QUIC connection, and the compositor of each one gives and takes the input by a local socket. The
+  motion goes in datagrams; one second of silence gives everything back. `tools/input_lab.py` is its
+  bench.
 - **After that:** QUIC (TLS 1.3), and only the key that was kept is accepted.
 
 The local socket and what it speaks: `src/service.rs`.
