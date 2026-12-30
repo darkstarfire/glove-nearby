@@ -12,6 +12,7 @@
 //! `{"do":"place","id":"…","side":"left|right|top|bottom"|null}` (where it is beside this one, for
 //! the keyboard and the mouse: input.rs) and `{"do":"locked","value":true}` (their input also at the
 //! lock screen here), `{"do":"clipboard","value":true}` (what is copied goes along with the arrow),
+//! `{"do":"lines","id":"…","value":1080}` (the resolution of its desk here; 0: the one of the monitor),
 //! `{"do":"edge","id":"…","value":true}` (the arrow passes by pushing the edge),
 //! `{"do":"keys","id":"…","value":"Super+F1"}` (the shortcut that goes there and comes back),
 //! `{"do":"push","value":60}` (how far to push, from 20 to 120 points),
@@ -105,7 +106,7 @@ struct Device {
     linked: bool,
     show: bool,
     view: bool,
-    fluid: bool,
+    lines: u32,
     edge: bool,
     keys: String,
 }
@@ -147,8 +148,8 @@ enum Order {
     Locked { value: bool },
     Show { id: String, value: bool },
     View { id: String, value: bool },
-    /// That desk in fewer pixels: more pictures a second.
-    Fluid { id: String, value: bool },
+    /// The resolution of that desk here, by its lines (0: the one of the monitor).
+    Lines { id: String, value: u32 },
     /// Whether the arrow passes by pushing the edge; the shortcut to go there and come back; and
     /// how far to push, for all the edges of this computer.
     Edge { id: String, value: bool },
@@ -185,13 +186,13 @@ impl State {
 
     fn devices(&self, me: &Print) -> Vec<Device> {
         let found: Vec<Who> = self.seen.values().filter_map(|s| self.who(me, s)).collect();
-        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id), show: p.show, view: p.view, fluid: p.fluid, edge: p.edge, keys: p.keys.clone() }).collect();
+        let mut out: Vec<Device> = self.store.saved.paired.iter().map(|p| Device { id: p.id.clone(), name: p.name.clone(), paired: true, near: self.input.links.contains_key(&p.id) || found.contains(&Who::Paired(p.id.clone())), changed: false, side: p.side, linked: self.input.links.contains_key(&p.id), show: p.show, view: p.view, lines: p.lines(), edge: p.edge, keys: p.keys.clone() }).collect();
         for w in &found {
             let Who::Other { key, name } = w else { continue };
             let id = hex(key);
             if !out.iter().any(|d| d.id == id) {
                 let changed = out.iter().any(|d| d.paired && !d.near && d.name == *name);
-                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false, show: false, view: true, fluid: false, edge: true, keys: String::new() });
+                out.push(Device { id, name: name.clone(), paired: false, near: true, changed, side: None, linked: false, show: false, view: true, lines: 0, edge: true, keys: String::new() });
             }
         }
         out
@@ -288,7 +289,7 @@ impl Service {
         if s.pairing.as_ref().is_none_or(|p| p.turn != turn) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0, show: false, view: true, fluid: false, edge: true, keys: String::new() })
+        s.store.add(Peer { id: hex(&p.print), name: p.name, secret: hex(&p.secret), side: None, stamp: 0, show: false, view: true, lines: None, fluid: false, edge: true, keys: String::new() })
     }
 
     fn end(&self, turn: u64, r: Result<(), End>) {
@@ -476,7 +477,7 @@ impl Service {
             }
             Order::Show { id, value } => self.set_peer(&id, |p| p.show = value),
             Order::View { id, value } => self.set_peer(&id, |p| p.view = value),
-            Order::Fluid { id, value } => self.set_peer(&id, |p| p.fluid = value),
+            Order::Lines { id, value } => self.set_peer(&id, |p| p.lines = Some(value)),
             Order::Edge { id, value } => self.set_peer(&id, |p| p.edge = value),
             // One shortcut goes to one computer: the last one that got it.
             Order::Keys { id, value } if value.len() <= 64 => self.set_all(|s| {

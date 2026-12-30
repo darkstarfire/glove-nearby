@@ -33,8 +33,12 @@ pub struct Peer {
     /// Its desk comes to this monitor while the arrow of this computer is there, if it allows.
     #[serde(default = "yes")]
     pub view: bool,
-    /// That desk in fewer pixels than a 4K monitor has: more pictures a second, less sharp.
+    /// The resolution of that desk here, by its lines: 1440, 1080, 720; 0: the one of this
+    /// monitor. Fewer pixels are more pictures a second.
     #[serde(default)]
+    pub lines: Option<u32>,
+    /// What there was before `lines`: 1440 on a 4K monitor.
+    #[serde(default, skip_serializing)]
     pub fluid: bool,
     /// The arrow goes there, and what came from there goes back, by pushing the edge.
     #[serde(default = "yes")]
@@ -54,6 +58,9 @@ pub fn yes() -> bool {
 impl Peer {
     pub fn print(&self) -> Option<Print> {
         unhex(&self.id)?.try_into().ok()
+    }
+    pub fn lines(&self) -> u32 {
+        self.lines.unwrap_or(if self.fluid { 1440 } else { 0 })
     }
     pub fn secret(&self) -> Vec<u8> {
         unhex(&self.secret).unwrap_or_default()
@@ -165,7 +172,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut s = Store::open(d.clone()).unwrap();
         assert_eq!(s.saved.visibility, Visibility::Paired);
-        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true, fluid: false, edge: true, keys: String::new() };
+        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true, lines: None, fluid: false, edge: true, keys: String::new() };
         s.add(p.clone()).unwrap();
         s.add(Peer { name: "Sala".into(), ..p.clone() }).unwrap();
         let k = crate::key::Key::load(&d).unwrap();
@@ -181,6 +188,8 @@ mod tests {
         assert_eq!(s.make_room(&p.id), ["b"]);
         assert_eq!((s.saved.paired[1].side, s.saved.paired[1].stamp), (None, 1));
         s.forget("b").unwrap();
+        let old = |f: bool| serde_json::from_str::<Peer>(&format!(r#"{{"id":"a","name":"b","secret":"c","fluid":{f}}}"#)).unwrap().lines();
+        assert_eq!((old(true), old(false)), (1440, 0));
         // The file of the first version.
         assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok_and(|s| s.clipboard && s.push == 60 && s.paired[0].edge && s.paired[0].keys.is_empty()));
         assert!(s.forget(&p.id).unwrap().is_some() && s.saved.paired.is_empty());

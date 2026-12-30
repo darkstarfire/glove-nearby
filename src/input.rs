@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_compositor_knows_the_edges_and_the_shortcuts() {
-        let p = |id: &str, side, edge, keys: &str| crate::store::Peer { id: id.into(), name: id.to_uppercase(), secret: String::new(), side, stamp: 0, show: false, view: true, fluid: false, edge, keys: keys.into() };
+        let p = |id: &str, side, edge, keys: &str| crate::store::Peer { id: id.into(), name: id.to_uppercase(), secret: String::new(), side, stamp: 0, show: false, view: true, lines: None, fluid: false, edge, keys: keys.into() };
         let saved = crate::store::Saved { paired: vec![p("a", Some(Side::Left), false, "Super+F1"), p("b", Some(Side::Right), true, ""), p("c", None, false, "Super+F2")], ..Default::default() };
         let v = edges(&saved, |id| id != "a");
         assert_eq!(v, json!({"do": "edges", "locked": false, "push": 60, "still": ["left"], "keys": [{"side": "left", "keys": "Super+F1", "name": "A"}], "right": "B"}));

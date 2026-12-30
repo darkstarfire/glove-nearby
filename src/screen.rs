@@ -23,11 +23,18 @@ fn sane((w, h, scale): (u32, u32, f64)) -> bool {
     (640..=4096).contains(&w) && (480..=4096).contains(&h) && w % 4 == 0 && h % 2 == 0 && (0.5..=4.0).contains(&scale)
 }
 
-/// The monitor asked for when the person prefers more pictures to sharper ones: two thirds of a 4K
-/// one, with the same room on the desk. The others stay as they are.
-fn fluid((w, h, scale): (u32, u32, f64)) -> (u32, u32, f64) {
-    let less = (w / 3 * 2, h / 3 * 2, scale * 2.0 / 3.0);
-    if w >= 3000 && w % 3 == 0 && h % 3 == 0 && sane(less) { less } else { (w, h, scale) }
+/// The monitor asked for when the person chose a resolution of `lines` (0: the one it has), never
+/// more than it has. The desk keeps the same room while its text can still be read (a scale of 1);
+/// from there on there is less room, and all is larger.
+fn chosen((w, h, scale): (u32, u32, f64), lines: u32) -> (u32, u32, f64) {
+    let short = w.min(h);
+    if lines == 0 || lines >= short {
+        return (w, h, scale);
+    }
+    let k = f64::from(lines) / f64::from(short);
+    let to = |v: u32, step: u32| (f64::from(v) * k / f64::from(step)).round() as u32 * step;
+    let less = (to(w, 4), to(h, 2), (scale * k).max(scale.min(1.0)));
+    if sane(less) { less } else { (w, h, scale) }
 }
 
 /// The program beside this one.
@@ -116,12 +123,14 @@ impl Service {
                 s.input.is_away(&peer, turn) && s.store.saved.paired.iter().any(|p| p.id == peer && p.view)
             };
             while may() {
-                let (c, less) = {
+                let (c, lines) = {
                     let s = svc.lock();
-                    (s.input.conn(&peer), arrow && s.store.saved.paired.iter().any(|p| p.id == peer && p.fluid))
+                    (s.input.conn(&peer), if arrow { s.store.saved.paired.iter().find(|p| p.id == peer).map_or(0, |p| p.lines()) } else { 0 })
                 };
                 let Some(c) = c else { return };
-                let size = if less { fluid(size) } else { size };
+                let size = chosen(size, lines);
+                // The arrow is drawn here, over a desk that may have another size.
+                svc.lock().input.desk(json!({"do": "room", "w": f64::from(size.0) / size.2, "h": f64::from(size.1) / size.2}));
                 let Ok((mut tx, mut rx)) = c.open_bi().await else { return };
                 if net::send(&mut tx, &Msg::Screen { turn, w: size.0, h: size.1, scale: size.2, arrow }).await.is_err() {
                     return;
@@ -159,9 +168,20 @@ mod tests {
         for s in [(1922, 1080, 1.0), (1920, 1081, 1.0), (0, 0, 1.0), (99_996, 1080, 1.0), (1920, 1080, 0.0), (1920, 1080, f64::NAN)] {
             assert!(!sane(s), "{s:?}");
         }
-        assert_eq!(fluid((3840, 2160, 1.5)), (2560, 1440, 1.0));
-        for s in [(1920, 1080, 1.0), (2560, 1440, 1.0), (3440, 1440, 1.0)] {
-            assert_eq!(fluid(s), s);
+    }
+
+    #[test]
+    fn the_resolution_that_was_chosen() {
+        let k4 = (3840, 2160, 1.5);
+        assert_eq!([0, 2160, 1440, 1080, 720].map(|l| chosen(k4, l)), [k4, k4, (2560, 1440, 1.0), (1920, 1080, 1.0), (1280, 720, 1.0)]);
+        // The same room, while it can be.
+        assert_eq!(chosen((3840, 2160, 2.0), 1080), (1920, 1080, 1.0));
+        // Never more than the monitor has; and the shape of the monitor stays.
+        assert_eq!(chosen((1920, 1080, 1.0), 1440), (1920, 1080, 1.0));
+        assert_eq!(chosen((3440, 1440, 1.0), 1080), (2580, 1080, 1.0));
+        assert_eq!(chosen((2160, 3840, 1.5), 1080), (1080, 1920, 1.0));
+        for s in [(1366, 768, 1.0), (1920, 1200, 1.25), (2256, 1504, 1.5), (3000, 2000, 2.0)] {
+            assert!([1440, 1080, 720, 1].iter().all(|l| { let c = chosen(s, *l); sane(c) || c == s }));
         }
     }
 }
