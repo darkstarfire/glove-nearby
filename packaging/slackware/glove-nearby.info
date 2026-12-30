@@ -1,7 +1,7 @@
 PRGNAM="glove-nearby"
-VERSION="0.5.0"
+VERSION="0.7.0"
 HOMEPAGE="https://github.com/fabioaacarneiro/glove-nearby"
-DOWNLOAD="https://github.com/fabioaacarneiro/glove-nearby/archive/v0.5.0/glove-nearby-0.5.0.tar.gz \
+DOWNLOAD="https://github.com/fabioaacarneiro/glove-nearby/archive/v0.7.0/glove-nearby-0.7.0.tar.gz \
           https://static.crates.io/crates/asn1-rs/asn1-rs-0.7.2.crate \
           https://static.crates.io/crates/asn1-rs-derive/asn1-rs-derive-0.6.0.crate \
           https://static.crates.io/crates/asn1-rs-impl/asn1-rs-impl-0.2.0.crate \
@@ -116,7 +116,7 @@ DOWNLOAD="https://github.com/fabioaacarneiro/glove-nearby/archive/v0.5.0/glove-n
           https://static.crates.io/crates/yasna/yasna-0.6.0.crate \
           https://static.crates.io/crates/zeroize/zeroize-1.9.2.crate \
           https://static.crates.io/crates/zmij/zmij-1.0.23.crate"
-MD5SUM="d7a6b7d89758382d332bab8b9405af28 \
+MD5SUM="1086faea13343e030a4c7e016a80e7ea \
         6ff038a05cb30164fa1dc172c0921e58 \
         38fe21e687382337932c6c5aaad1151c \
         fe9bf9f209265cf16047548d19978637 \
