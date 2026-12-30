@@ -1,0 +1,19 @@
+# HOW TO EDIT THIS FILE:
+# The "handy ruler" below makes it easier to edit a package description.
+# Line up the first '|' above the ':' following the base package name, and
+# the '|' on the right side marks the last column you can put a character in.
+# You must make exactly 11 lines for the formatting to be correct.  It's also
+# customary to leave one space after the ':' except on otherwise blank lines.
+
+            |-----handy-ruler------------------------------------------------------|
+glove-nearby: glove-nearby (finds and pairs computers with Glove on the network)
+glove-nearby:
+glove-nearby: Finds the other computers with the Glove desktop on the local network
+glove-nearby: and pairs with them. Paired computers can share one keyboard and
+glove-nearby: mouse, what was copied, files, and the view of the desk.
+glove-nearby:
+glove-nearby: It is the engine of Preferences > Nearby Devices of Glove, and has no
+glove-nearby: screen of its own.
+glove-nearby:
+glove-nearby: Homepage: https://github.com/fabioaacarneiro/glove-nearby
+glove-nearby:

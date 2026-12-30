@@ -1,0 +1,18 @@
+glove-nearby finds the other computers with Glove on the local network
+and pairs with them. Paired computers can share one keyboard and mouse,
+what was copied, files, and show the desk of one on the monitor of the
+other.
+
+It is the engine of Preferences > Nearby Devices of the Glove desktop
+(https://github.com/fabioaacarneiro/glove) and has no screen of its own,
+so it is only useful with Glove, which is not on SlackBuilds.org. It
+starts with the Glove session, from /etc/xdg/autostart.
+
+Building needs Rust 1.89 or newer. rust-opt is for Slackware 15.0; on
+-current, the system's Rust is enough. Nothing is downloaded during the
+build, and Rust is not needed at runtime.
+
+If there is a firewall, open the UDP ports 53327 and 5353. With ufw
+(optional): ufw allow "Glove Nearby"
+
+"glove-nearby-screen --measure" says what the video card can do.
