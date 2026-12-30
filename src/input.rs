@@ -232,6 +232,26 @@ impl Input {
     }
 }
 
+/// What the compositor knows of the computers around: who answers now (`linked`) and, of all that
+/// have a place, by what edges the arrow does not pass and the shortcuts.
+fn edges(saved: &crate::store::Saved, linked: impl Fn(&str) -> bool) -> Value {
+    let mut v = json!({"do": "edges", "locked": saved.locked, "push": saved.push, "still": [], "keys": []});
+    for p in &saved.paired {
+        let Some(side) = p.side else { continue };
+        let side = json!(side);
+        if !p.edge {
+            v["still"].as_array_mut().unwrap().push(side.clone());
+        }
+        if !p.keys.is_empty() {
+            v["keys"].as_array_mut().unwrap().push(json!({"side": side, "keys": p.keys, "name": p.name}));
+        }
+        if linked(&p.id) {
+            v[side.as_str().unwrap_or_default()] = json!(p.name);
+        }
+    }
+    v
+}
+
 /// Only what is a key, a button or the wheel goes to the compositor.
 fn action(v: &Value) -> bool {
     matches!(v["do"].as_str(), Some("key" | "button" | "scroll"))
@@ -609,13 +629,7 @@ impl Service {
 
     fn edges(&self) -> Value {
         let s = self.lock();
-        let mut v = json!({"do": "edges", "locked": s.store.saved.locked});
-        for p in &s.store.saved.paired {
-            if let (Some(side), true) = (p.side, s.input.links.contains_key(&p.id)) {
-                v[serde_json::to_value(side).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()] = json!(p.name);
-            }
-        }
-        v
+        edges(&s.store.saved, |id| s.input.links.contains_key(id))
     }
 
     /// The compositor of this session, while some computer has a place beside this one.
@@ -739,6 +753,14 @@ mod tests {
         i.act("a", 7, Walk { n: 4, x: 30.0, y: 0.0 }, json!({"do": "button"}));
         let got: Vec<_> = all(&mut rx).iter().map(|v| (v["do"].as_str().unwrap().to_string(), v["x"].as_f64())).collect();
         assert_eq!(got, [("motion".into(), Some(30.0)), ("button".into(), None), ("motion".into(), Some(20.0))]);
+    }
+
+    #[test]
+    fn the_compositor_knows_the_edges_and_the_shortcuts() {
+        let p = |id: &str, side, edge, keys: &str| crate::store::Peer { id: id.into(), name: id.to_uppercase(), secret: String::new(), side, stamp: 0, show: false, view: true, fluid: false, edge, keys: keys.into() };
+        let saved = crate::store::Saved { paired: vec![p("a", Some(Side::Left), false, "Super+F1"), p("b", Some(Side::Right), true, ""), p("c", None, false, "Super+F2")], ..Default::default() };
+        let v = edges(&saved, |id| id != "a");
+        assert_eq!(v, json!({"do": "edges", "locked": false, "push": 60, "still": ["left"], "keys": [{"side": "left", "keys": "Super+F1", "name": "A"}], "right": "B"}));
     }
 
     #[test]

@@ -36,7 +36,16 @@ pub struct Peer {
     /// That desk in fewer pixels than a 4K monitor has: more pictures a second, less sharp.
     #[serde(default)]
     pub fluid: bool,
+    /// The arrow goes there, and what came from there goes back, by pushing the edge.
+    #[serde(default = "yes")]
+    pub edge: bool,
+    /// The shortcut that goes there and comes back ("Super+F1"); empty: none.
+    #[serde(default)]
+    pub keys: String,
 }
+
+/// How far the arrow has to push the edges of this computer, in points.
+pub const PUSH: std::ops::RangeInclusive<u32> = 20..=120;
 
 pub fn yes() -> bool {
     true
@@ -60,11 +69,13 @@ pub struct Saved {
     pub locked: bool,
     /// What is copied goes along with the arrow.
     pub clipboard: bool,
+    /// See `PUSH`.
+    pub push: u32,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { visibility: Visibility::default(), paired: Vec::new(), locked: false, clipboard: true }
+        Self { visibility: Visibility::default(), paired: Vec::new(), locked: false, clipboard: true, push: 60 }
     }
 }
 
@@ -154,7 +165,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let mut s = Store::open(d.clone()).unwrap();
         assert_eq!(s.saved.visibility, Visibility::Paired);
-        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true, fluid: false };
+        let p = Peer { id: hex(&[7; 32]), name: "Mesa".into(), secret: hex(&[1; 32]), side: None, stamp: 0, show: false, view: true, fluid: false, edge: true, keys: String::new() };
         s.add(p.clone()).unwrap();
         s.add(Peer { name: "Sala".into(), ..p.clone() }).unwrap();
         let k = crate::key::Key::load(&d).unwrap();
@@ -171,7 +182,7 @@ mod tests {
         assert_eq!((s.saved.paired[1].side, s.saved.paired[1].stamp), (None, 1));
         s.forget("b").unwrap();
         // The file of the first version.
-        assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok_and(|s| s.clipboard));
+        assert!(serde_json::from_str::<Saved>(r#"{"visibility":"paired","paired":[{"id":"a","name":"b","secret":"c"}]}"#).is_ok_and(|s| s.clipboard && s.push == 60 && s.paired[0].edge && s.paired[0].keys.is_empty()));
         assert!(s.forget(&p.id).unwrap().is_some() && s.saved.paired.is_empty());
         // A broken file is not "nothing paired".
         std::fs::write(d.join("devices.json"), "{").unwrap();
